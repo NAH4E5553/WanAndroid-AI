@@ -11,7 +11,6 @@ import com.personal.wanandroid.core.result.DataResult
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -20,6 +19,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArticleRepositoryTest {
+    @Test fun malformedArticleIdsFailBeforeAnyCollectionStateIsPublished() = runTest {
+        val source = FakeSource().apply {
+            page = WanResponse(0, data = WanPageDto(listOf(article(1), article(-1)), 1, true, 2))
+        }
+        val fixture = ArticleCollectionFixture()
+        val repository = DefaultArticleRepository(source, fixture.collections)
+        val invalid = DataResult.Failure(DataError.INVALID_RESPONSE)
+        assertEquals(invalid, repository.questions())
+        fixture.signIn()
+        assertEquals(invalid, repository.articles(0))
+        assertEquals(invalid, repository.search(0, "fixture"))
+        assertTrue(fixture.collections.current().statuses.isEmpty())
+    }
+
     @Test fun ordinaryArticleFeedsUseTheSameOfficialLinkNormalization() = runTest {
         val source = FakeSource().apply {
             page =
@@ -74,8 +87,12 @@ class ArticleRepositoryTest {
             val repo = DefaultArticleRepository(source, fixture.collections)
             repo.articles(0)
             val gate = CompletableDeferred<Unit>()
-            source.beforeResponse = { gate.await() }
-            val old = async(start = CoroutineStart.UNDISPATCHED) {
+            val started = CompletableDeferred<Unit>()
+            source.beforeResponse = {
+                started.complete(Unit)
+                gate.await()
+            }
+            val old = async {
                 when (feed) {
                     0 -> (repo.articles(0) as DataResult.Success).value.items
                     1 -> (repo.articles(0, 9) as DataResult.Success).value.items
@@ -84,6 +101,7 @@ class ArticleRepositoryTest {
                     else -> (repo.search(0, "fixture") as DataResult.Success).value.items
                 }
             }
+            started.await()
             fixture.collections.setCollected(
                 fixture.collections.current().generation!!,
                 CollectionTarget(7),

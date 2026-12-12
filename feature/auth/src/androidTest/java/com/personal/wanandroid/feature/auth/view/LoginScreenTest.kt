@@ -1,6 +1,8 @@
 package com.personal.wanandroid.feature.auth.view
 
 import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -13,7 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -43,6 +45,7 @@ import com.personal.wanandroid.core.result.DataError
 import com.personal.wanandroid.core.result.DataResult
 import com.personal.wanandroid.feature.auth.state.LoginUiState
 import com.personal.wanandroid.feature.auth.viewmodel.LoginViewModel
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
@@ -51,7 +54,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class LoginScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val owner = ViewModelStore()
 
     @After fun clear() {
@@ -105,18 +108,20 @@ class LoginScreenTest {
     @OptIn(ExperimentalLayoutApi::class)
     @Test
     fun keyboardDoneUsesSameSubmitPath() {
+        // Match MainActivity so the host forwards IME insets to Compose on older Android versions.
+        compose.runOnUiThread { compose.activity.enableEdgeToEdge() }
         var calls = 0
-        var keyboardVisible = false
+        val keyboardVisible = AtomicBoolean()
         compose.setContent {
             WanTheme {
                 val visible = WindowInsets.isImeVisible
-                SideEffect { keyboardVisible = visible }
+                SideEffect { keyboardVisible.set(visible) }
                 LoginScreen(LoginUiState("13800000000", "fixture-password"), {
                 }, {}, { calls++ }, {}, {})
             }
         }
         compose.onNodeWithTag("login_password").performClick()
-        compose.waitUntil(timeoutMillis = 5_000) { keyboardVisible }
+        compose.waitUntil(timeoutMillis = 5_000) { keyboardVisible.get() }
         compose.onNodeWithTag("login_password").assertIsDisplayed()
         screenshot("login-keyboard-v2.png", includeSystemUi = true)
         compose.onNodeWithTag("login_password").performImeAction()

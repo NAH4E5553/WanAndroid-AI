@@ -104,6 +104,32 @@ class LoginViewModelTest {
         assertTrue(vm.uiState.value.completed)
     }
 
+    @Test fun expiryBeforeNavigationReopensTheForm() = runTest(dispatcher) {
+        val fake = Fake()
+        val vm = LoginViewModel(fake)
+        fake.session.value = AuthSession(status = AuthStatus.AUTHENTICATED)
+        runCurrent()
+        assertTrue(vm.uiState.value.completed)
+        fake.session.value = AuthSession(status = AuthStatus.GUEST, generation = 1)
+        runCurrent()
+        fill(vm)
+        assertFalse(vm.uiState.value.completed)
+        assertTrue(vm.uiState.value.canSubmit)
+    }
+
+    @Test fun queuedSessionEmissionCannotCompleteACancelledLogin() = runTest(dispatcher) {
+        val fake = Fake()
+        val vm = LoginViewModel(fake)
+        fill(vm)
+        vm.submit()
+        runCurrent()
+        fake.session.value = AuthSession(status = AuthStatus.AUTHENTICATED)
+        vm.cancel()
+        runCurrent()
+        assertFalse(vm.uiState.value.completed)
+        assertEquals("", vm.uiState.value.password)
+    }
+
     @Test fun ownSessionEmissionDoesNotNavigateBeforeRepositoryFinishes() = runTest(dispatcher) {
         val fake = Fake()
         val vm = LoginViewModel(fake)

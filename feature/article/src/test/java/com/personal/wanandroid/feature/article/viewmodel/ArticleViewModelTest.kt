@@ -183,6 +183,34 @@ class ArticleViewModelTest {
         assertEquals(ReaderNotice.HISTORY_SAVE_FAILED, vm.uiState.value.notice)
     }
 
+    @Test fun untitledNavigationAndRestoreDoNotReuseAnotherPagesTitle() = runTest(dispatcher) {
+        val saved = SavedStateHandle()
+        val vm = model(saved)
+        val id = vm.attachBrowser()
+        vm.onBrowserEvent(id, ReaderEvent.Finished(url, "Original"))
+        val next = "https://reader.invalid/other"
+        vm.onBrowserEvent(id, ReaderEvent.Started(next))
+        vm.onBrowserEvent(id, ReaderEvent.Finished(next, " "))
+        runCurrent()
+        assertEquals("", vm.uiState.value.title)
+        assertEquals(Triple(next, null, ""), history.records.last())
+        assertEquals("", model(saved).uiState.value.title)
+        vm.onBrowserEvent(id, ReaderEvent.Started(url))
+        vm.onBrowserEvent(id, ReaderEvent.Finished(url, null))
+        assertEquals("Fixture", vm.uiState.value.title)
+    }
+
+    @Test fun historyNavigationInvalidatesAnEarlierExternalConfirmation() = runTest(dispatcher) {
+        val vm = model()
+        val id = vm.attachBrowser()
+        vm.onBrowserEvent(id, ReaderEvent.Finished(url, "Original"))
+        vm.requestExternal("tel:123")
+        vm.onBrowserEvent(id, ReaderEvent.History("https://reader.invalid/other", true))
+        assertNull(vm.consumeExternal())
+        assertEquals("", vm.uiState.value.title)
+        assertTrue(vm.uiState.value.canGoBack)
+    }
+
     @Test fun invalidInitialUrlHasNoInertRetry() {
         val vm = model(target = "file:///private/file")
         vm.retry()

@@ -23,12 +23,16 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
     private var request: Job? = null
     private var generation = 0L
 
-    init {
-        viewModelScope.launch {
-            repository.session.collect { session ->
-                // A restored, verified account needs no second login. Own requests finish below.
-                if (session.status == AuthStatus.AUTHENTICATED && !uiState.value.isSubmitting) {
-                    mutableState.update { it.copy(completed = true, password = "") }
+    private val sessionObserver = viewModelScope.launch {
+        repository.session.collect { session ->
+            // A restored account can expire before the login screen resumes and navigates.
+            if (!uiState.value.isSubmitting) {
+                mutableState.update {
+                    if (session.status == AuthStatus.AUTHENTICATED) {
+                        it.copy(completed = true, password = "")
+                    } else {
+                        it.copy(completed = false)
+                    }
                 }
             }
         }
@@ -93,6 +97,7 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
     }
     fun cancel() {
         generation++
+        sessionObserver.cancel()
         request?.cancel()
         request = null
         mutableState.update { it.copy(isSubmitting = false, password = "", completed = false) }

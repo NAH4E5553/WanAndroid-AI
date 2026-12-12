@@ -1,6 +1,9 @@
 package com.personal.wanandroid.core.data.datasource
 
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.personal.wanandroid.core.data.model.ThemeModePreference
 import com.personal.wanandroid.core.data.model.ThemePalettePreference
 import com.personal.wanandroid.core.data.model.ThemePreferences
@@ -31,6 +34,17 @@ class ThemePreferencesTest {
             assertEquals(ThemePalettePreference.SLATE_BLUE, decodeThemePalette(value))
             assertEquals(ThemeModePreference.FOLLOW_SYSTEM, decodeThemeMode(value))
         }
+    }
+
+    @Test
+    fun malformedStoredTypeFallsBackWithoutLosingOtherPreferences() = runTest {
+        val preferences = preferencesOf(
+            intPreferencesKey("theme_palette") to 7,
+            stringPreferencesKey("theme_mode") to "dark"
+        )
+        val state = flow { emit(preferences) }.asThemePreferencesState().first()
+        assertEquals(ThemePalettePreference.SLATE_BLUE, state.preferences.palette)
+        assertEquals(ThemeModePreference.DARK, state.preferences.mode)
     }
 
     @Test

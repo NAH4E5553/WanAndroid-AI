@@ -66,14 +66,18 @@ class DefaultArticleRepository @Inject constructor(
     }
 }
 
-private fun ArticleDto.toArticle() = Article(
-    id = id,
-    title = title,
-    url = normalizeArticleLink(link),
-    author = author.orEmpty(),
-    shareUser = shareUser.orEmpty(),
-    superChapterName = superChapterName.orEmpty(),
-    chapter = chapterName.orEmpty(),
-    publishedAt = niceDate.orEmpty(),
-    collected = collect
-)
+private fun ArticleDto.toArticle(): Article {
+    // Ordinary feeds require an origin ID. Only collection records may represent external links.
+    require(id >= 0)
+    return Article(
+        id = id,
+        title = title,
+        url = normalizeArticleLink(link),
+        author = author.orEmpty(),
+        shareUser = shareUser.orEmpty(),
+        superChapterName = superChapterName.orEmpty(),
+        chapter = chapterName.orEmpty(),
+        publishedAt = niceDate.orEmpty(),
+        collected = collect
+    )
+}

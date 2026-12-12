@@ -135,6 +135,32 @@ class SessionStoreTest {
         assertNull(storage.payload)
     }
 
+    @Test fun loginUsesLastCookieForEachPathIncludingDeletions() {
+        val request = store.beginLogin()
+        val received = listOf(
+            cookie("first"),
+            cookie("limited", path = "/user"),
+            cookie("replacement"),
+            cookie("deleted", path = "/user", expires = 1)
+        )
+        assertTrue(store.commitLogin(request, user, received))
+        val url = "https://wanandroid.com/user/info".toHttpUrl()
+        assertEquals("session=replacement", store.cookieHeader(store.capture(), url))
+        val restored = SessionStore(storage) { time }
+        assertEquals("session=replacement", restored.cookieHeader(restored.capture(), url))
+    }
+
+    @Test fun guestTagCannotAcquireCredentialsAfterLogin() {
+        val attempt = store.beginLogin()
+        val guest = store.capture()
+        assertTrue(store.commitLogin(attempt, user, listOf(cookie())))
+        assertFalse(store.isCurrent(guest))
+        try {
+            store.cookieHeader(guest, SessionStore.API)
+            fail("A pre-login request must not acquire credentials")
+        } catch (_: SessionChangedException) { }
+    }
+
     @Test fun restoredDifferentAccountFailsClosed() {
         login()
         assertFalse(store.verified(store.capture(), UserDto(9, "other-fixture")))

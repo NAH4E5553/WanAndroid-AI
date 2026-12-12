@@ -68,14 +68,15 @@ class DefaultCollectionRepository @Inject constructor(
 
     override suspend fun articlePage(
         load: suspend () -> DataResult<PageResult<Article>>
-    ): DataResult<PageResult<Article>> {
+    ): DataResult<PageResult<Article>> = withContext(Dispatchers.IO) {
+        // The first capture can read encrypted storage or clear an expired session.
         val tag = sessions.capture()
         val version = synchronized(lock) { writeVersion }
         val result = load()
         currentCoroutineContext().ensureActive()
-        if (result is DataResult.Failure) return result
+        if (result is DataResult.Failure) return@withContext result
         result as DataResult.Success
-        return synchronized(lock) {
+        synchronized(lock) {
             val old = current()
             if (!sessions.isCurrent(tag)) {
                 return@synchronized changed()

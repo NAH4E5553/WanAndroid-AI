@@ -16,7 +16,9 @@ import com.personal.wanandroid.core.result.DataResult
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -31,8 +33,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollectionRepositoryTest {
+    private var storageReadThread: Thread? = null
     private val store = SessionStore(object : SessionStorage {
-        override fun read(): String? = null
+        override fun read(): String? {
+            storageReadThread = Thread.currentThread()
+            return null
+        }
         override fun write(payload: String?) = Unit
     }) { 1_000 }
     private val internal = CollectionTarget(42, 900)
@@ -40,8 +46,7 @@ class CollectionRepositoryTest {
     private val dto = CollectionDto(900, 42, "Fixture", "https://example.invalid/article")
     private val source = Fake()
     private val repository = DefaultCollectionRepository(source, store)
-    private fun signIn(id: Long = 7): Long {
-        val request = store.beginLogin()
+    private fun signIn(id: Long = 7, request: SessionRequest = store.beginLogin()): Long {
         val cookie = Cookie.Builder().name("session").value("fixture")
             .hostOnlyDomain("wanandroid.com").expiresAt(100_000).build()
         assertTrue(store.commitLogin(request, UserDto(id, "fixture"), listOf(cookie)))
@@ -108,6 +113,28 @@ class CollectionRepositoryTest {
         )
     )
 
+    private suspend fun CoroutineScope.startArticleRead(
+        gate: CompletableDeferred<Unit>,
+        collected: Boolean
+    ): Deferred<DataResult<PageResult<Article>>> {
+        val started = CompletableDeferred<Unit>()
+        val read = async {
+            repository.articlePage {
+                started.complete(Unit)
+                gate.await()
+                articlePage(collected)
+            }
+        }
+        started.await()
+        return read
+    }
+
+    @Test fun coldArticleLoadReadsSessionStorageOffTheCallerThread() = runTest {
+        val caller = Thread.currentThread()
+        repository.articlePage { articlePage(false) }
+        assertNotSame(caller, requireNotNull(storageReadThread))
+    }
+
     @Test fun successfulArticleRefreshReplacesBothTrueAndFalseWithoutCollectionQueries() = runTest {
         signIn()
         repository.articlePage { articlePage(true) }
@@ -124,12 +151,7 @@ class CollectionRepositoryTest {
         val generation = signIn()
         repository.articlePage { articlePage(false) }
         val gate = CompletableDeferred<Unit>()
-        val old = async(start = CoroutineStart.UNDISPATCHED) {
-            repository.articlePage {
-                gate.await()
-                articlePage(false)
-            }
-        }
+        val old = startArticleRead(gate, collected = false)
         repository.setCollected(generation, internal, true)
         gate.complete(Unit)
         val returned = old.await() as DataResult.Success
@@ -144,12 +166,7 @@ class CollectionRepositoryTest {
         val generation = signIn()
         repository.articlePage { articlePage(true) }
         val gate = CompletableDeferred<Unit>()
-        val old = async(start = CoroutineStart.UNDISPATCHED) {
-            repository.articlePage {
-                gate.await()
-                articlePage(true)
-            }
-        }
+        val old = startArticleRead(gate, collected = true)
         repository.setCollected(generation, internal, false)
         gate.complete(Unit)
         assertEquals(false, (old.await() as DataResult.Success).value.items.single().collected)
@@ -164,12 +181,7 @@ class CollectionRepositoryTest {
         val writing = async { repository.setCollected(generation, internal, true) }
         source.writeStarted.await()
         val gate = CompletableDeferred<Unit>()
-        val old = async(start = CoroutineStart.UNDISPATCHED) {
-            repository.articlePage {
-                gate.await()
-                articlePage(false)
-            }
-        }
+        val old = startArticleRead(gate, collected = false)
         val during = repository.articlePage { articlePage(false) } as DataResult.Success
         assertNull(during.value.items.single().collectionSession)
         assertTrue(repository.current().status(internal).busy)
@@ -198,12 +210,15 @@ class CollectionRepositoryTest {
         signIn()
         repository.articlePage { articlePage(true) }
         val gate = CompletableDeferred<Unit>()
-        val old = async(start = CoroutineStart.UNDISPATCHED) {
+        val started = CompletableDeferred<Unit>()
+        val old = async {
             repository.articlePage {
+                started.complete(Unit)
                 withContext(NonCancellable) { gate.await() }
                 articlePage(false)
             }
         }
+        started.await()
         old.cancel()
         gate.complete(Unit)
         try {
@@ -217,12 +232,7 @@ class CollectionRepositoryTest {
         repository.articlePage { articlePage(true) }
         val oldSession = repository.current().sessionKey
         val gate = CompletableDeferred<Unit>()
-        val old = async(start = CoroutineStart.UNDISPATCHED) {
-            repository.articlePage {
-                gate.await()
-                articlePage(true)
-            }
-        }
+        val old = startArticleRead(gate, collected = true)
         signIn(8)
         assertTrue(repository.current().statuses.isEmpty())
         assertTrue(oldSession != repository.current().sessionKey)
@@ -244,16 +254,22 @@ class CollectionRepositoryTest {
         assertEquals(true, repository.current().status(internal).collected)
     }
 
+    @Test fun guestArticleResponseDuringLoginCannotSeedTheSignedInCache() = runTest {
+        val login = store.beginLogin()
+        val gate = CompletableDeferred<Unit>()
+        val guest = startArticleRead(gate, collected = false)
+        signIn(request = login)
+        repository.articlePage { articlePage(true) }
+        gate.complete(Unit)
+        assertEquals(DataResult.Failure(DataError.SESSION_CHANGED), guest.await())
+        assertEquals(true, repository.current().status(internal).collected)
+    }
+
     @Test fun uncertainWriteStaysUnknownUntilAFreshArticleResponse() = runTest {
         val generation = signIn()
         repository.articlePage { articlePage(false) }
         val gate = CompletableDeferred<Unit>()
-        val old = async(start = CoroutineStart.UNDISPATCHED) {
-            repository.articlePage {
-                gate.await()
-                articlePage(false)
-            }
-        }
+        val old = startArticleRead(gate, collected = false)
         source.writeError = IOException()
         source.readError = IOException()
         repository.setCollected(generation, internal, true)
