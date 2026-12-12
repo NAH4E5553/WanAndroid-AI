@@ -56,7 +56,7 @@ class DefaultReadingHistoryRepository internal constructor(
                         articleId?.takeIf {
                             it >= 0
                         },
-                        title.trim().take(200).ifBlank { key },
+                        title.trim().ifBlank { key }.take(200),
                         now()
                     )
                 )

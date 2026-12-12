@@ -172,8 +172,9 @@ internal fun TopicsScreen(
                                 MessageCard(stringResource(R.string.subtopics_empty))
                             }
                         } else if (parentId != null) {
-                            key(parentId) {
-                                val tabs = state.tabs
+                            val tabs = state.tabs
+                            // A saved pager index is valid only for the same ordered child IDs.
+                            key(parentId, tabs.map(Topic::id)) {
                                 val pager = rememberPagerState(
                                     initialPage = tabs.indexOfFirst { it.id == state.selectedId }
                                         .coerceAtLeast(0),

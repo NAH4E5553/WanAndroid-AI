@@ -33,7 +33,7 @@ internal class ArticleViewModel @AssistedInject constructor(
     private val mutableState = MutableStateFlow(
         ReaderUiState(
             initialUrl,
-            article.title,
+            titleFor(initialUrl),
             failure =
                 if (ReaderUrlPolicy.inAppUrl(initialUrl) ==
                     null
@@ -79,6 +79,7 @@ internal class ArticleViewModel @AssistedInject constructor(
                 if (current.failure != null && ReaderUrlPolicy.samePage(current.url, url)) return
                 mutableState.value = current.copy(
                     url = url,
+                    title = titleFor(url, current),
                     loading = true,
                     progress = 0,
                     failure = null,
@@ -121,7 +122,12 @@ internal class ArticleViewModel @AssistedInject constructor(
 
             is ReaderEvent.History -> {
                 val url = ReaderUrlPolicy.inAppUrl(event.url) ?: return
-                mutableState.value = current.copy(url = url, canGoBack = event.canGoBack)
+                mutableState.value = current.copy(
+                    url = url,
+                    title = titleFor(url, current),
+                    canGoBack = event.canGoBack,
+                    pendingExternal = current.pendingExternal.takeIf { url == current.url }
+                )
                 savedState["reader.url"] = url
             }
 
@@ -176,6 +182,12 @@ internal class ArticleViewModel @AssistedInject constructor(
     fun clearNotice() {
         mutableState.value = uiState.value.copy(notice = null)
     }
+    private fun titleFor(url: String, current: ReaderUiState? = null): String = when {
+        current != null && ReaderUrlPolicy.samePage(current.url, url) -> current.title
+        url == article.url || ReaderUrlPolicy.samePage(article.url, url) -> article.title
+        else -> ""
+    }
+
     private fun matches(url: String) = ReaderUrlPolicy.samePage(uiState.value.url, url)
     private fun fail(reason: ReaderFailure) {
         timeout?.cancel()

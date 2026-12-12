@@ -9,7 +9,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -39,7 +38,10 @@ class HistoryViewModelTest {
         override val changes = flow {
             if (observationFails) error("fixture observation failure")
             emit(Unit)
-            emitAll(invalidations)
+            invalidations.collect {
+                if (observationFails) error("fixture observation failure")
+                emit(Unit)
+            }
         }
         var rows = listOf(ReadingHistory("https://fixture.invalid", 1, "Fixture", 1))
         var calls = mutableListOf<Int>()
@@ -195,6 +197,25 @@ class HistoryViewModelTest {
         runCurrent()
         assertEquals(listOf(0, 0), repo.calls)
         assertTrue(vm.uiState.value.page.items.isEmpty())
+    }
+
+    @Test fun deletionRestartsLostObservationAndRemovesStaleRows() = runTest(dispatcher) {
+        val repo = Repository()
+        val vm = HistoryViewModel(repo)
+        runCurrent()
+        repo.observationFails = true
+        repo.invalidations.emit(Unit)
+        runCurrent()
+        assertEquals(DataError.STORAGE, vm.uiState.value.error)
+        repo.observationFails = false
+        vm.delete(repo.rows.single().url)
+        runCurrent()
+        assertTrue(vm.uiState.value.page.items.isEmpty())
+        assertEquals(listOf(0, 0), repo.calls)
+        assertNull(vm.uiState.value.error)
+        repo.invalidations.emit(Unit)
+        runCurrent()
+        assertEquals(listOf(0, 0, 0), repo.calls)
     }
 
     @Test fun retriesRequireMatchingFailureAndPreserveRefreshRows() = runTest(dispatcher) {

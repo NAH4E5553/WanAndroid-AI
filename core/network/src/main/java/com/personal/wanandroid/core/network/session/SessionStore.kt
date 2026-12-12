@@ -69,7 +69,8 @@ class SessionStore(private val storage: SessionStorage, private val now: () -> L
         if (mutableState.value.user != null && cookies.none { it.expiresAt > now() }) {
             clearLocked(SessionNotice.EXPIRED)
         }
-        return SessionRequest(mutableState.value.generation)
+        val snapshot = mutableState.value
+        return SessionRequest(snapshot.generation, accountId = snapshot.user?.id)
     }
 
     @Synchronized
@@ -88,9 +89,12 @@ class SessionStore(private val storage: SessionStorage, private val now: () -> L
         return SessionRequest(mutableState.value.generation, SessionRequest.Mode.LOGOUT, old)
     }
 
-    @Synchronized
-    fun isCurrent(request: SessionRequest): Boolean =
-        request.generation == mutableState.value.generation
+    fun isCurrent(request: SessionRequest): Boolean {
+        val snapshot = state.value
+        // Guest traffic during login shares the attempt's generation, but not its credentials.
+        return request.generation == snapshot.generation &&
+            (request.mode != SessionRequest.Mode.NORMAL || request.accountId == snapshot.user?.id)
+    }
 
     @Synchronized
     fun cookieHeader(request: SessionRequest, url: HttpUrl): String {
@@ -111,10 +115,13 @@ class SessionStore(private val storage: SessionStorage, private val now: () -> L
 
     @Synchronized
     fun commitLogin(request: SessionRequest, user: UserDto, received: List<Cookie>): Boolean {
-        if (!isCurrent(request)) return false
+        if (request.mode != SessionRequest.Mode.LOGIN || !isCurrent(request) ||
+            mutableState.value.user != null
+        ) {
+            return false
+        }
         require(validUser(user))
-        val next = received.filter { acceptable(it) && it.expiresAt > now() }
-            .distinctBy { Triple(it.name, it.domain, it.path) }
+        val next = mergedCookies(emptyList(), received)
         require(next.isNotEmpty() && next.size <= MAX_COOKIES)
         persistLocked(user, next)
         cookies = next
@@ -159,12 +166,7 @@ class SessionStore(private val storage: SessionStorage, private val now: () -> L
     @Synchronized
     fun updateCookies(request: SessionRequest, received: List<Cookie>) {
         if (!isCurrent(request) || mutableState.value.user == null || received.isEmpty()) return
-        val next = cookies.associateBy { Triple(it.name, it.domain, it.path) }.toMutableMap()
-        received.filter(::acceptable).forEach { cookie ->
-            val key = Triple(cookie.name, cookie.domain, cookie.path)
-            if (cookie.expiresAt <= now()) next.remove(key) else next[key] = cookie
-        }
-        val valid = next.values.filter { it.expiresAt > now() }
+        val valid = mergedCookies(cookies, received)
         if (valid.isEmpty()) {
             clearLocked(SessionNotice.EXPIRED)
         } else {
@@ -172,6 +174,15 @@ class SessionStore(private val storage: SessionStorage, private val now: () -> L
             persistLocked(requireNotNull(mutableState.value.user), valid)
             cookies = valid
         }
+    }
+
+    private fun mergedCookies(current: List<Cookie>, received: List<Cookie>): List<Cookie> {
+        // Apply Set-Cookie in wire order, including a final deletion of an earlier value.
+        val latest = (current + received.filter(::acceptable)).associateBy {
+            Triple(it.name, it.domain, it.path)
+        }
+        val timestamp = now()
+        return latest.values.filter { it.expiresAt > timestamp }
     }
 
     private fun persistLocked(user: UserDto, next: List<Cookie>) {

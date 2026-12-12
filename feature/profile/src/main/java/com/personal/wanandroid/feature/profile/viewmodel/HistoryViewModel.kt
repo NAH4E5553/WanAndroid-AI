@@ -54,7 +54,8 @@ class HistoryViewModel @Inject constructor(private val repository: ReadingHistor
         viewModelScope.launch {
             try {
                 when (val result = operation()) {
-                    is DataResult.Success -> Unit
+                    // A failed Room subscription cannot deliver this write's invalidation.
+                    is DataResult.Success -> if (observer?.isActive != true) observe()
 
                     is DataResult.Failure ->
                         actions.value =

@@ -67,10 +67,14 @@ internal fun Flow<Preferences>.asThemePreferencesState(): Flow<ThemePreferencesS
 private val PaletteKey = stringPreferencesKey("theme_palette")
 private val ModeKey = stringPreferencesKey("theme_mode")
 
-internal fun Preferences.toThemePreferences() = ThemePreferences(
-    palette = decodeThemePalette(this[PaletteKey]),
-    mode = decodeThemeMode(this[ModeKey])
-)
+internal fun Preferences.toThemePreferences(): ThemePreferences {
+    // Preferences keys compare by name, even if a stored value has the wrong type.
+    val values = asMap()
+    return ThemePreferences(
+        palette = decodeThemePalette(values[PaletteKey] as? String),
+        mode = decodeThemeMode(values[ModeKey] as? String)
+    )
+}
 
 internal fun decodeThemePalette(value: String?): ThemePalettePreference = when (value) {
     "ink_teal" -> ThemePalettePreference.INK_TEAL

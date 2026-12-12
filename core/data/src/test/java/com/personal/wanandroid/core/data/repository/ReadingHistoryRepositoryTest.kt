@@ -70,6 +70,14 @@ class ReadingHistoryRepositoryTest {
         assertTrue((repo.page(0) as DataResult.Success).value.items.isEmpty())
     }
 
+    @Test fun blankTitleUsesBoundedUrlWithoutTruncatingTheHistoryKey() = runTest {
+        val url = "https://reader.invalid/" + "x".repeat(300)
+        repo.record(url, null, " ")
+        val row = (repo.page(0) as DataResult.Success).value.items.single()
+        assertEquals(url, row.url)
+        assertEquals(url.take(200), row.title)
+    }
+
     @Test fun unsafeUrlsAreRejectedAndStorageFailureIsExplicit() = runTest {
         for (url in listOf(
             "http://reader.invalid",

@@ -334,6 +334,24 @@ class TopicsScreenTest {
         compose.runOnIdle { assertEquals(2, repository.requests.size) }
     }
 
+    @Test fun reorderedTabsRestoreTheSelectedIdInsteadOfTheOldIndex() {
+        mount()
+        compose.onNodeWithTag("topic-tab-20").performClick()
+        compose.onNodeWithText("文章 20-1").assertIsDisplayed()
+        compose.runOnIdle { visible.value = false }
+        compose.runOnIdle {
+            repository.treeResult = DataResult.Success(
+                categories.toMutableList().apply { add(1, removeAt(2)) }
+            )
+            vm.retryTopics()
+            assertEquals(20L, vm.uiState.value.selectedId)
+        }
+        compose.onNodeWithText("Return to topics").performClick()
+        compose.onNodeWithTag("topic-tab-20").assertIsSelected()
+        compose.onNodeWithText("文章 20-1").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(20L, vm.uiState.value.selectedId) }
+    }
+
     @Test fun categoryFailureCanRetryWithoutRequestingArticlesEarly() {
         repository.treeResult = DataResult.Failure(DataError.NETWORK)
         mount()

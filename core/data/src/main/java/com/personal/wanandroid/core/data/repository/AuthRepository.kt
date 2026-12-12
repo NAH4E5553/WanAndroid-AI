@@ -73,11 +73,14 @@ internal class DefaultAuthRepository @Inject constructor(
 
     override suspend fun restore(): DataResult<Unit> = withContext(Dispatchers.IO) {
         restoreMutex.withLock {
-            val state = sessions.initialize()
+            val request = sessions.capture()
+            val state = sessions.state.value
             if (state.phase !in setOf(SessionPhase.VERIFYING, SessionPhase.UNVERIFIED)) {
                 return@withLock DataResult.Success(Unit)
             }
-            val request = sessions.capture()
+            if (!sessions.isCurrent(request)) {
+                return@withLock DataResult.Failure(DataError.SESSION_CHANGED)
+            }
             try {
                 val coroutineContext = currentCoroutineContext()
                 val result = requestWithData({ source.userInfo(request) }) { body ->
@@ -106,7 +109,7 @@ internal class DefaultAuthRepository @Inject constructor(
     override suspend fun login(username: String, password: String): DataResult<Unit> {
         var request: SessionRequest? = null
         return try {
-            withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO) {
                 if (username.isBlank() || username.length > 200 || password.isEmpty() ||
                     password.length > 200
                 ) {
@@ -136,6 +139,12 @@ internal class DefaultAuthRepository @Inject constructor(
                     request?.let(sessions::abortLogin)
                     DataResult.Failure(DataError.INVALID_RESPONSE)
                 }
+            }
+            // The account can expire while a successful commit is dispatched back to the caller.
+            if (outcome is DataResult.Success && request?.let(sessions::isCurrent) != true) {
+                DataResult.Failure(DataError.SESSION_CHANGED)
+            } else {
+                outcome
             }
         } catch (cancelled: CancellationException) {
             // Also catches cancellation while dispatching an IO commit back to the caller.

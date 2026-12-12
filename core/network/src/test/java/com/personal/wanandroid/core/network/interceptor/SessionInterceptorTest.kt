@@ -3,6 +3,7 @@ package com.personal.wanandroid.core.network.interceptor
 import com.personal.wanandroid.core.network.di.NetworkModule
 import com.personal.wanandroid.core.network.dto.UserDto
 import com.personal.wanandroid.core.network.session.MemorySessionStorage
+import com.personal.wanandroid.core.network.session.SessionChangedException
 import com.personal.wanandroid.core.network.session.SessionNotice
 import com.personal.wanandroid.core.network.session.SessionPhase
 import com.personal.wanandroid.core.network.session.SessionStore
@@ -120,6 +121,23 @@ class SessionInterceptorTest {
         } catch (_: IOException) { }
         assertEquals(SessionPhase.AUTHENTICATED, store.state.value.phase)
         assertEquals("session=new-fixture", store.cookieHeader(store.capture(), SessionStore.API))
+    }
+
+    @Test fun guestRequestDuringLoginCannotExpireOrReplaceTheCommittedSession() {
+        for (body in listOf("{\"errorCode\":-1001}", "{\"errorCode\":0}")) {
+            val login = store.beginLogin()
+            val session = Cookie.Builder().name("session").value("signed-in")
+                .hostOnlyDomain("wanandroid.com").expiresAt(100_000).build()
+            try {
+                call(json = body, cookie = "session=guest; Path=/; Max-Age=100") {
+                    assertNull(sent?.header("Cookie"))
+                    assertTrue(store.commitLogin(login, user, listOf(session)))
+                }.close()
+                fail("Guest response must be rejected after sign-in")
+            } catch (_: SessionChangedException) { }
+            assertEquals(SessionPhase.AUTHENTICATED, store.state.value.phase)
+            assertEquals("session=signed-in", store.cookieHeader(store.capture(), SessionStore.API))
+        }
     }
 
     @Test fun loginResponseCookiesAreNotInstalledAutomatically() {

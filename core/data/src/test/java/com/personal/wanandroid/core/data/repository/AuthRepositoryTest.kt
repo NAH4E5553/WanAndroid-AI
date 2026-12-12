@@ -47,6 +47,7 @@ class AuthRepositoryTest {
         var loginBody = WanResponse(0, data = user)
         var loginGate: CompletableDeferred<Unit>? = null
         var logoutGate: CompletableDeferred<Unit>? = null
+        var verifyGate: CompletableDeferred<Unit>? = null
         var verifyError: Exception? = null
         var verifyBody = WanResponse(0, data = UserInfoDto(user))
         var logoutBody: WanResponse<JsonElement> = WanResponse(0)
@@ -66,6 +67,8 @@ class AuthRepositoryTest {
             }
         }
         override suspend fun userInfo(session: SessionRequest): WanResponse<UserInfoDto> {
+            starts.send(Unit)
+            verifyGate?.await()
             verifyError?.let { throw it }
             return verifyBody
         }
@@ -168,6 +171,23 @@ class AuthRepositoryTest {
         assertEquals(SessionPhase.AUTHENTICATED, restored.state.value.phase)
     }
 
+    @Test fun lateVerificationCannotExpireANewerAccount() = runTest {
+        signIn()
+        source.starts.receive()
+        val restored = SessionStore(memory) { 1_000 }
+        val auth = DefaultAuthRepository(source, restored)
+        source.verifyGate = CompletableDeferred()
+        source.verifyBody = WanResponse(-1001)
+        val verification = async { auth.restore() }
+        source.starts.receive()
+        assertTrue(restored.commitLogin(restored.beginLogin(), UserDto(8, "new"), listOf(cookie)))
+        source.verifyGate!!.complete(Unit)
+        verification.await()
+        assertEquals(8L, restored.state.value.user?.id)
+        assertEquals(SessionPhase.AUTHENTICATED, restored.state.value.phase)
+        assertNotNull(memory.payload)
+    }
+
     @Test fun loginResponseAfterLogoutCannotRestoreAccount() = runTest {
         source.loginGate = CompletableDeferred()
         val login = async { repository.login("fixture", "fixture-password") }
@@ -194,6 +214,16 @@ class AuthRepositoryTest {
         call.start()
         call.join()
         assertTrue(call.isCancelled)
+        assertEquals(SessionPhase.GUEST, store.state.value.phase)
+        assertNull(memory.payload)
+    }
+
+    @Test fun expiryAfterCommitCannotReportSuccessfulLogin() = runTest {
+        source.afterCommit = { store.expire(store.capture()) }
+        assertEquals(
+            DataResult.Failure(DataError.SESSION_CHANGED),
+            repository.login("fixture", "fixture-password")
+        )
         assertEquals(SessionPhase.GUEST, store.state.value.phase)
         assertNull(memory.payload)
     }
